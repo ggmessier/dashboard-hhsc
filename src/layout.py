@@ -1,19 +1,3 @@
-"""
-Housing and homelessness system synthetic data dashboard layout file.
-Copyright (C) 2026 Geoffrey Messier
-
-This program is free software: you can redistribute it and/or modify it under the terms 
-of the GNU General Public License as published by the Free Software Foundation, either 
-version 3 of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; 
-without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License along with this program. 
-If not, see <https://www.gnu.org/licenses/>. 
-"""
-
 import dash
 from dash import html, dcc, Input, Output
 import dash_bootstrap_components as dbc
@@ -96,12 +80,20 @@ def generate_sequence_fig(sequence):
     return fig
 
 
+def generate_program_tab(analysisResults):
+
+    programTab = dbc.Container([
+    ])
+
+    return programTab
+
+
 
 def generate_people_tab(analysisResults):
     # People Tab Content
     peopleTab = dbc.Container([
         dbc.Row([
-            html.H5(analysisResults['PeopleHeader'], style={'justify': 'center'})
+            html.H5(id='PeopleHeader', children=analysisResults['PeopleHeader'], style={'justify': 'center'})
             ], justify='center', style={
                 'border': '2px solid black',
                 'border-radius': '15px',
@@ -112,55 +104,68 @@ def generate_people_tab(analysisResults):
         dbc.Row([
             # Right Half
             dbc.Col([
-                html.H5("Use the sliders to select the people you are interested in:", style={'font-size': '20px', 'margin': '5px 0px'}),
+                html.H5("Adjust the sliders to select the people you are interested in:", style={'font-size': '20px', 'margin': '5px 0px'}),
                 html.Div([html.Label("Days between first system entry and final exit.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['Tenure']['Min'], 
                             max=analysisResults['PeopleSlider']['Tenure']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['Tenure']['Step'], 
                             value=[analysisResults['PeopleSlider']['Tenure']['Initial'][0], analysisResults['PeopleSlider']['Tenure']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['Tenure']['Marks'], 
-                            id='TenureSlider')]),
+                            id='PeopleSliderTenure')]),
                 html.Div([html.Label("Percentage of days utilizing programs and supports.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['Utilization']['Min'], 
                             max=analysisResults['PeopleSlider']['Utilization']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['Utilization']['Step'], 
                             value=[analysisResults['PeopleSlider']['Utilization']['Initial'][0], analysisResults['PeopleSlider']['Utilization']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['Utilization']['Marks'], 
-                            id='UtilizationSlider')]),
+                            id='PeopleSliderUtilization')]),
                 html.Div([html.Label("Number of times homelessness is exited and re-entered.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['Reentries']['Min'], 
                             max=analysisResults['PeopleSlider']['Reentries']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['Reentries']['Step'], 
                             value=[analysisResults['PeopleSlider']['Reentries']['Initial'][0], analysisResults['PeopleSlider']['Reentries']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['Reentries']['Marks'], 
-                            id='ReentrySlider')]),
+                            id='PeopleSliderReentry')]),
                 html.Div([html.Label("Number of transitions between agencies or programs.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['ConsecutivePrograms']['Min'], 
                             max=analysisResults['PeopleSlider']['ConsecutivePrograms']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['ConsecutivePrograms']['Step'], 
                             value=[analysisResults['PeopleSlider']['ConsecutivePrograms']['Initial'][0], analysisResults['PeopleSlider']['ConsecutivePrograms']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['ConsecutivePrograms']['Marks'], 
-                            id='ConsecutiveSlider')]),
+                            id='PeopleSliderConsecutive')]),
                 html.Div([html.Label("Total days spent in shelter.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['ShelterDays']['Min'], 
                             max=analysisResults['PeopleSlider']['ShelterDays']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['ShelterDays']['Step'], 
                             value=[analysisResults['PeopleSlider']['ShelterDays']['Initial'][0], analysisResults['PeopleSlider']['ShelterDays']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['ShelterDays']['Marks'], 
-                            id='ShelterSlider')]),
+                            id='PeopleSliderShelter')]),
                 html.Div([html.Label("Total days spent in housing.", style={'display': 'inline-block', 'width': '500px', 'color': colors['DarkText']}), 
                         dcc.RangeSlider(
                             min=analysisResults['PeopleSlider']['HousingDays']['Min'], 
                             max=analysisResults['PeopleSlider']['HousingDays']['Max'], 
-                            step=1, 
+                            step=analysisResults['PeopleSlider']['HousingDays']['Step'], 
                             value=[analysisResults['PeopleSlider']['HousingDays']['Initial'][0], analysisResults['PeopleSlider']['HousingDays']['Initial'][1]], 
                             marks=analysisResults['PeopleSlider']['HousingDays']['Marks'], 
-                            id='HousingSlider')]),
+                            id='PeopleSliderHousing')]),
+
+                html.H5("Or choose a system user profile to get started.", style={'font-size': '20px', 'margin-top': '20px'}),
+                dcc.Dropdown(
+                    id='PeopleUserProfileDropdown',
+                    options=[
+                        {'label': 'Heavy System Users', 'value': 'UserProfileHeavy'},
+                        {'label': 'Episodic/Vulnerably Housed', 'value': 'UserProfileEpisodic'}
+                    ],
+                    value=None,
+                    style={'margin-bottom': '5px', 'margin-top': '0px' }
+                ),
+
+
             ],width=4, style={
                 'border': '2px solid black',
                 'border-radius': '15px',
@@ -170,13 +175,13 @@ def generate_people_tab(analysisResults):
             }),
             # Left Half
             dbc.Col([
-                html.H5(id='AccessSummHeader', children=analysisResults['PeopleWho']['Header'], style={'font-size': '20px', 'margin': '5px 0px'}),
-                html.P(id="AccessSummTenure", children=analysisResults['PeopleWho']['Tenure'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="AccessSummUtilization", children=analysisResults['PeopleWho']['Utilization'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="AccessSummReentries", children=analysisResults['PeopleWho']['Reentries'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="AccessSummConsecPrgs", children=analysisResults['PeopleWho']['ConsecutivePrograms'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="AccessSummShelterDays", children=analysisResults['PeopleWho']['ShelterDays'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="AccessSummHousingDays", children=analysisResults['PeopleWho']['HousingDays'], style={'font-size': '20px', 'margin': '5px 15px'})
+                html.H5(id='PeopleAccessSummHeader', children=analysisResults['PeopleWho']['Header'], style={'font-size': '20px', 'margin': '5px 0px'}),
+                html.P(id="PeopleAccessSummTenure", children=analysisResults['PeopleWho']['Tenure'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleAccessSummUtilization", children=analysisResults['PeopleWho']['Utilization'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleAccessSummReentries", children=analysisResults['PeopleWho']['Reentries'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleAccessSummConsecPrgs", children=analysisResults['PeopleWho']['ConsecutivePrograms'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleAccessSummShelterDays", children=analysisResults['PeopleWho']['ShelterDays'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleAccessSummHousingDays", children=analysisResults['PeopleWho']['HousingDays'], style={'font-size': '20px', 'margin': '5px 15px'})
             ], width=6, style={
                 'border': '2px solid black',
                 'border-radius': '15px',
@@ -190,12 +195,12 @@ def generate_people_tab(analysisResults):
         dbc.Row([
             # Add a pull down menu for "most likely", "2nd most likely", "3rd most likely"
             dbc.Col([
-                html.H5(id='LocSummHeader',children=analysisResults['PeopleWhere']['Header'],  style={'font-size': '20px', 'margin': '5px 0px'}),
-                html.P(id="LocSummEntry", children=analysisResults['PeopleWhere']['FirstEntry'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="LocSummWhereIn", children=analysisResults['PeopleWhere']['InSystem'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="LocSummNumReentries", children=analysisResults['PeopleWhere']['NumReentries'], style={'font-size': '20px', 'margin': '5px 15px'}),
-                html.P(id="LocSummWhereReentry", children=analysisResults['PeopleWhere']['ReenterSystem'], style={'font-size': '20px', 'margin': '5px 30px'}),
-                html.P(id="LocSummWhereAbsence", children=analysisResults['PeopleWhere']['SystemAbsence'], style={'font-size': '20px', 'margin': '5px 30px'}),
+                html.H5(id='PeopleLocSummHeader',children=analysisResults['PeopleWhere']['Header'],  style={'font-size': '20px', 'margin': '5px 0px'}),
+                html.P(id="PeopleLocSummEntry", children=analysisResults['PeopleWhere']['FirstEntry'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleLocSummWhereIn", children=analysisResults['PeopleWhere']['InSystem'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleLocSummNumReentries", children=analysisResults['PeopleWhere']['NumReentries'], style={'font-size': '20px', 'margin': '5px 15px'}),
+                html.P(id="PeopleLocSummWhereReentry", children=analysisResults['PeopleWhere']['ReenterSystem'], style={'font-size': '20px', 'margin': '5px 30px'}),
+                html.P(id="PeopleLocSummWhereAbsence", children=analysisResults['PeopleWhere']['SystemAbsence'], style={'font-size': '20px', 'margin': '5px 30px'}),
             ])
             ], justify='center', style={
                 'border': '2px solid black',
@@ -211,11 +216,30 @@ def generate_people_tab(analysisResults):
     return peopleTab
 
 
-def integrate_tabs(app,peopleTab):
+def integrate_tabs(app,peopleTab,programTab,analysisObject,today):
     # Integrate tabs.
     app.layout = dbc.Container([
-        dbc.Tabs([
-#            dbc.Tab(label="Pathways", children=pathwaysTab, tab_id="TabPathways"),
-            dbc.Tab(label="People", children=peopleTab, tab_id="TabPeople")
-        ], id="Tabs", active_tab="TabPeople", style={'backgroundColor': colors['Background']})
+
+        dbc.Row([
+            dbc.Col([
+                html.H5("Date Range for Analysis: ", style={'backgroundColor': colors['CardBackground'], 'padding': '4px 6px'}),
+                dcc.DatePickerRange(
+                    id='AnalysisDateRange',
+                    start_date=analysisObject.startDate,
+                    end_date=analysisObject.endDate,
+                    display_format='MM-DD-YYYY',
+                    max_date_allowed=today
+                )
+            ], width=12, style={'display': 'flex', 'alignItems': 'center', 'padding': '10px 0px'})
+        ]),
+
+        dbc.Row([
+            dbc.Col([
+                dbc.Tabs([
+                    dbc.Tab(label="Programs", children=programTab, tab_id="TabPrograms"),
+                    dbc.Tab(label="People", children=peopleTab, tab_id="TabPeople")
+                ], id="Tabs", active_tab="TabPeople", style={'backgroundColor': colors['Background']})
+            ], style={'marginTop': '10px'})
+        ])
+
     ], fluid=True)

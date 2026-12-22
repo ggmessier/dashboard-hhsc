@@ -21,228 +21,6 @@ from src.database import ParquetDataManager
 import logging
 logger = logging.getLogger(__name__)    
 
-def calc_people_access_summary(tblAccess,inCoh,nPop):
-
-    nPeople = inCoh.sum()
-
-    summ = { 'Header': f'You have selected {nPeople:,} / {nPop:,} people with your sliders.  Here is their experience:' }
-
-    def populate_stats(col,fmt,nPeople):
-        if nPeople == 0:
-            return 'N/A (avg), N/A (top 10%)'
-        else:
-            outStr = f'{fmt.format(x=col.mean())} (avg), '
-            outStr += f'{fmt.format(x=col.quantile(0.9))} (top 10%)'
-            return outStr
-
-    summ['Tenure'] = 'Days between first system entry and final system exit: '
-    summ['Tenure'] += populate_stats(tblAccess.loc[inCoh,'Tenure'],'{x:,.0f}',nPeople)
-
-    summ['Utilization'] = 'Percentage of time they used the system: '
-    summ['Utilization'] += populate_stats(tblAccess.loc[inCoh,'UsagePct'],'{x:.1f}%',nPeople)
-
-    summ['Reentries'] = 'Number of times they re-entered homelessness: '
-    summ['Reentries'] += populate_stats(tblAccess.loc[inCoh,'NReentries'],'{x:,.0f}',nPeople)
-
-    summ['ConsecutivePrograms'] = 'Number of transitions between agencies/programs: '
-    summ['ConsecutivePrograms'] += populate_stats(tblAccess.loc[inCoh,'ConsecPrograms'],'{x:,.0f}',nPeople)
-
-    summ['ShelterDays'] = 'Total number of days spent in shelter: '
-    summ['ShelterDays'] += populate_stats(tblAccess.loc[inCoh,'NShelterDays'],'{x:,.0f}',nPeople)
-
-    summ['HousingDays'] = 'Total number of days spent in housing: '
-    summ['HousingDays'] += populate_stats(tblAccess.loc[inCoh,'NHousingDays'],'{x:,.0f}',nPeople)
-
-    return summ
-
-def calc_people_location_summary(events,cohort,providerId2Name):
-
-    grpStart = np.r_[0,np.flatnonzero(np.diff(events[:,0]))+1]
-    grpEnd = np.r_[ grpStart[1:], len(grpStart) ]
-
-    inCoh = np.isin(events[grpStart,0],cohort)
-    nPeople = inCoh.sum()
-
-    if nPeople == 0:
-        summ = {}
-        summ['Header'] = f'No people selected.'
-        summ['FirstEntry'] = ''
-        summ['InSystem'] = ''
-        summ['NumReentries'] = ''
-        summ['ReenterSystem'] = ''
-        summ['SystemAbsence'] = ''
-        return summ
-
-
-    sysEntry = np.zeros(nPeople,dtype='int')
-    timeSpent = np.zeros(nPeople,dtype='int')
-    sysExit = np.zeros(nPeople,dtype='int')
-
-    def find_highest_weight(idx,weights):
-        uniqueIdx, inverse = np.unique(idx, return_inverse=True)
-        totals = np.bincount(inverse,weights=weights)
-        maxPos = totals.argmax()
-        return uniqueIdx[maxPos],totals[maxPos]
-
-    # Per person analysis.
-    for iV,iSt,iEd in zip(range(nPeople),grpStart,grpEnd):
-
-        prsnEvents = events[iSt:iEd]
-
-        sysEntry[iV] = prsnEvents[:,2][0]
-        sysExit[iV] = prsnEvents[:,1][-1]
-
-        notAbsence = prsnEvents[:,2] != 2
-        timeSpent[iV],_ = find_highest_weight(prsnEvents[notAbsence,2],prsnEvents[notAbsence,3])
-
-
-
-    def most_common(x):
-        if len(x) == 0:
-            return 0,0
-        else:
-            vals, cnts = np.unique(x,return_counts=True)
-            biggest = np.argmax(cnts)
-            return vals[biggest],cnts[biggest]
-
-    entryPrg, entryPrgCnt = most_common(sysEntry[sysEntry > 2])
-    mostTime, mostTimeCnt = most_common(timeSpent)
-
-    # Overall analysis.
-    inCoh = np.isin(events[:,0],cohort)
-    nAbs = (events[inCoh,2] == 2).sum()
-
-    # Find most common departure point for absences.
-    absExits = events[inCoh & (events[:,2] == 2),1]
-    mostAbsExits, mostAbsExitsCnt = most_common(absExits)
-
-    # Find most common entry point for absences.
-    absEntries = events[inCoh & (events[:,1] == 2),2]
-    mostAbsEntries, mostAbsEntriesCnt = most_common(absEntries)
-
-    def pct_str(x,y):
-        return f'{x:,} / {y:,} ({100*x/y:.1f}%)'
-
-    summ = {}
-
-    summ['Header'] = f'Where are the most likely places to find these {nPeople:,} people:'
-    summ['FirstEntry'] = f'{providerId2Name[entryPrg]} was the first system contact point for {pct_str(entryPrgCnt,nPeople)} people.'
-    summ['InSystem'] = f'{providerId2Name[mostTime]} is where {pct_str(mostTimeCnt,nPeople)} people spend most of their time.'
-    summ['NumReentries'] = f'The {nPeople:,} people temporarily exit and then re-enter homelessness {nAbs:,} times:'
-    summ['ReenterSystem'] = f'{providerId2Name[mostAbsEntries]} is where {pct_str(mostAbsEntriesCnt,nAbs)} re-entries occur.'
-    summ['SystemAbsence'] = f'{providerId2Name[mostAbsExits]} is where {pct_str(mostAbsExitsCnt,nAbs)} temporary exits occur.'
-
-    return summ
-
-# Function to perform data analysis
-def init_layout_data(peopleTimeWin, tblAccess, events, eventDates, providerId2Name):
-    """
-    Init the data structure used for the dash layout.
-
-    Args:
-        tblAccess (pd.DataFrame):  Per person system metric table returned by get_system_access_metrics
-
-    Returns:
-        Nothing.
-    """
-
-    def calc_tics(min,max,nTic):
-        if max-min < nTic:
-            nTic = max-min
-        incVal = int((max-min)/(nTic-1))
-        return { int(x): f'{int(x)}' for x in np.arange(min,max+incVal,incVal,dtype='int') }
-
-
-    def init_slider_dict(min,max,nTic):
-        return { 
-            'Min': min, 'Max': max, 'Initial': [ min, max ],
-            'Marks': calc_tics(min,max,nTic)
-            }
-   
-    initDict = {}
-
-    # Select the cohort based on who used the system within the time window.
-    today = eventDates.max()
-    cohortDateMask = eventDates > today-peopleTimeWin 
-    cohort = np.unique(events[cohortDateMask,0])
-
-
-    nPop = len(cohort)
-
-    initDict['PeopleHeader'] = f'{nPop:,} people in my community experienced homelessness in the last {int(peopleTimeWin/np.timedelta64(30,'D'))} months.'
-
-    inCoh = tblAccess.PersonId.isin(cohort)
-
-
-    # Initialize slider values with max and min values present in the data.
-    initDict['PeopleSlider'] = {
-        'Tenure': init_slider_dict(0, np.ceil(tblAccess.loc[inCoh].Tenure.max()), nTic=5),
-        'Utilization': init_slider_dict(int(tblAccess.loc[inCoh].UsagePct.min()), int(tblAccess.loc[inCoh].UsagePct.max()), nTic=5),
-        'Reentries': init_slider_dict(tblAccess.loc[inCoh].NReentries.min(), tblAccess.loc[inCoh].NReentries.max(), nTic=5),
-        'ConsecutivePrograms': init_slider_dict(tblAccess.loc[inCoh].ConsecPrograms.min(), tblAccess.loc[inCoh].ConsecPrograms.max(), nTic=5),
-        'ShelterDays': init_slider_dict(tblAccess.loc[inCoh].NShelterDays.min(), tblAccess.loc[inCoh].NShelterDays.max(), nTic=5),
-        'HousingDays': init_slider_dict(tblAccess.loc[inCoh].NHousingDays.min(), tblAccess.loc[inCoh].NHousingDays.max(), nTic=5),
-    }
-
-    # Initialize people experience summary using the full cohort.
-    initDict['PeopleWho'] = calc_people_access_summary(tblAccess,inCoh,nPop)
-    initDict['PeopleWhere'] = calc_people_location_summary(events,cohort,providerId2Name)
-
-    return initDict
-
-
-def update_system_access_metrics_from_events(tblAccess: pd.DataFrame, tblProvider: pd.DataFrame, events: np.ndarray):
-    """
-    Uses the event sequence array to calculate more person specific
-    system metrics.  Metrics are added to the person access metric table.
-
-    Args:
-        tblAccess (pd.DataFrame):  Per person system metric table returned by get_system_access_metrics
-        tblProvider (pd.DataFrame):  Provider identity table returned by get_provider_table()
-        events (np.ndarray): Event sequence array returned by get_event_sequences()
-
-    Returns:
-        Nothing.
-    """
-
-    shelterIds = tblProvider.loc[tblProvider.ServiceType == 'Shelter']['ProviderId'].to_numpy()
-    housingIds = tblProvider.loc[tblProvider.ServiceType == 'Housing']['ProviderId'].to_numpy()
-
-    grpStart = np.r_[0,np.flatnonzero(np.diff(events[:,0]))+1]
-    grpEnd = np.r_[ grpStart[1:], len(grpStart) ]
-    nPeople = len(grpStart)
-
-    nReentry = np.zeros(nPeople,dtype='int')
-    nPrg = np.zeros(nPeople,dtype='int')
-    nShelterDays = np.zeros(nPeople,dtype='int')
-    nHousingDays = np.zeros(nPeople,dtype='int')
-
-    for iV,iSt,iEd in zip(range(nPeople),grpStart,grpEnd):
-
-        prsnEvents = events[iSt:iEd]
-
-        # System re-entries follow absences with destination ID number 2.
-        nReentry[iV] = ( prsnEvents[:,2] == 2 ).sum()
-
-        # Ignore absences and count program use events with nonzero duration.
-        nPrg[iV] = ( (prsnEvents[:,3] != 0) & (prsnEvents[:,2] != 2) ).sum()
-
-        # Filter out shelters and sum program use duration.
-        nShelterDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],shelterIds), 3].sum()
-
-        # Filter out shelters and sum program use duration.
-        nHousingDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],housingIds), 3].sum()
-
-
-    tblAccess['NReentries'] = nReentry
-    tblAccess['ConsecPrograms'] = nPrg
-    tblAccess['NShelterDays'] = nShelterDays
-    tblAccess['NHousingDays'] = nHousingDays
-
-
-
-
-
 
 def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData",
                         absenceThreshold: int = 180) -> (np.ndarray,np.ndarray):
@@ -261,7 +39,7 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
 
     An absence from the system is defined as a gap between program access that exceeds
     accessThreshold.  Absences are inserted into the numpy program transition array and
-    is identified by ProviderId 2.  The duration of the absence is the number of days
+    are identified by ProviderId 2.  The duration of the absence is the number of days
     between program accesses.  Any absences of less than accessThreshold do not appear in the
     array.
     
@@ -309,7 +87,8 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
 
         tbl['Src'] = tbl.groupby('PersonId')['ProviderId'].shift(1,fill_value=0)
         net = tbl[[ 'PersonId', 'Src', 'ProviderId', 'Duration', 'Gap' ]].to_numpy()
-        dates = tbl['StartDate'].to_numpy(dtype='datetime64[D]')
+        startDates = tbl['StartDate'].to_numpy(dtype='datetime64[D]')
+        endDates = tbl['EndDate'].to_numpy(dtype='datetime64[D]')
 
         # Indices where a system exit entry needs to be inserted.
         idxExit = np.where(net[:-1,0] != net[1:,0])[0] + 1
@@ -320,9 +99,9 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
         exitEntries[:,0] = net[idxExit-1,0]  # Copy PersonId.
         exitEntries[:,1] = net[idxExit-1,2]  # Src node is final dst ProviderId.
         exitEntries[:,2] = 1 # Dst is 1 for all exits.
-        exitEntries[:,3] = 0 # Duration is zero for all exits.
+        exitEntries[:,3] = 0 # Exit event duration is zero.
 
-        exitDates = dates[idxExit-1] + net[idxExit-1,3].astype('timedelta64[D]')
+        exitDates = startDates[idxExit-1] + net[idxExit-1,3].astype('timedelta64[D]')
 
         # Indices where a system absence needs to be inserted.
         idxAbs = np.where(net[:,4] > absenceThreshold)[0] + 1  # Test gap entries.
@@ -335,7 +114,7 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
         absEntries[:,1] = net[idxAbs-1,2]  # Absence src is previous dst.
         absEntries[:,3] = net[idxAbs-1,4]  # Duration is the gap time.
 
-        absDates = dates[idxAbs]  
+        absDates = endDates[idxAbs-1]  
 
         insRowPos = np.sort(np.r_[idxAbs,idxExit])  # Merge all row insertion indices.
         ogRowPos = np.arange(len(net),dtype='int')  # Original row indices.
@@ -352,7 +131,7 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
         netAll[ insRowPos[~absMask] ] = exitEntries
 
         datesAll = np.empty(len(net)+len(insRowPos),dtype='datetime64[D]')
-        datesAll[ ogRowInsPos ] = dates + net[:,3].astype('timedelta64[D]')
+        datesAll[ ogRowInsPos ] = startDates # + np.r_[0, net[:-1,3] ].astype('timedelta64[D]')
         datesAll[ insRowPos[absMask] ] = absDates
         datesAll[ insRowPos[~absMask] ] = exitDates
 
@@ -364,60 +143,410 @@ def get_event_sequences(dBase: ParquetDataManager, tableName: str = "SystemData"
         raise
 
 
-def get_provider_table(dBase: ParquetDataManager, tableName: str = "SystemData") -> pd.DataFrame:
-    """
-    Fetch an index of provider IDs, types and names from the system level
-    data table.
 
-    Args:
-        dBase (ParquetDataManager): DuckDB database object.
-        tableName (str): Name of the table to query
-        
-    Returns:
-        pd.DataFrame: DataFrame with ProviderId and ProviderName columns
-    """
-    
-    # Query to get unique ProviderId to ProviderName mapping
-    query = f"""
-    SELECT DISTINCT 
-        ProviderId,
-        ProviderName,
-        ServiceType
-    FROM {tableName}
-    WHERE ProviderId IS NOT NULL AND ProviderName IS NOT NULL AND ServiceType IS NOT NULL
-    ORDER BY ProviderId
-    """
-    
-    df = dBase.execute_query(query)
-    logger.info(f"Successfully created provider name index with {len(df)} mappings")
-    return df
 
-def get_system_access_metrics(dBase: ParquetDataManager, tableName: str = "SystemData") -> pd.DataFrame:
+
+class DataAnalysisClass:
     """
-    Calculates tenure (days between first system entry and final exit) and total days spent interacting
-    with the system for each person in the system level data.  
-    
-    Args:
-        dBase (ParquetDataManager): DuckDB database object.
-        tableName (str): Name of the table to query
-        
-    Returns:
-        pd.DataFrame: DataFrame with PersonId, Tenure, and UsageDays columns
+    Class to consolidate HHSC data analysis and results storage.
     """
+
+
+    def __init__(self, parquetFilePath: str, today: np.datetime64, startDate: np.datetime64, endDate: np.datetime64, absenceThresholdDays: int, userProfiles: dict):
+
+        self.today = today
+        self.userProfiles = userProfiles
+
+        # Object for accessing DuckDB parquet file.
+        tableName = 'HHSCData'
+        self.dBase = ParquetDataManager()
+        self.dBase.load_table(parquetFile=parquetFilePath,tableName=tableName)
+
+        # Table with provider IDs, names and service types.
+        query = f"""
+        SELECT DISTINCT 
+            ProviderId,
+            ProviderName,
+            ServiceType
+        FROM {tableName}
+        WHERE ProviderId IS NOT NULL AND ProviderName IS NOT NULL AND ServiceType IS NOT NULL
+        ORDER BY ProviderId
+        """        
+        self.tblProvider = self.dBase.execute_query(query)
+        logger.info(f"DataAnalysisClass: Created provider table with {len(self.tblProvider)} mappings")
+        self.providerId2Name = dict( self.tblProvider[['ProviderId','ProviderName']].values )
+
+        # arrEvents: Numpy array of event sequences for each person and the start date for each event.
+        #   Columns: PersonId, src ProviderId, dst ProviderId, days in program.
+        # eventDates: Numpy vector of start dates.
+        self.arrEvents,self.eventDates = get_event_sequences(self.dBase,tableName,absenceThreshold = absenceThresholdDays)
+
+        self.set_date_range(startDate,endDate)
+        self.gen_people_table_full_record()
+        self.people_analysis()
+        self.program_analysis()
+
+
+    def set_date_range(self,startDate,endDate):
+        self.startDate = startDate
+        self.endDate = endDate
+        self.dRngEvents = ( self.eventDates >= self.startDate ) & ( self.eventDates <= self.endDate ) 
+        self.dRngCohort = np.unique(self.arrEvents[self.dRngEvents,0])
+
+
+    def program_analysis(self):
+        """
+        Init the data structure used for the dash layout programs tab.
+        """
+
+        self.programResults = {}
+
+
+    def people_analysis(self):
+        """
+        Init the data structure used for the dash layout people tab.
+        """
+
+        def calc_tics(min,max,nTic):
+            if max-min < nTic:
+                incVal = 1
+            else:
+                incVal = int((max-min)/(nTic-1))
+            return incVal, { int(x): f'{int(x)}' for x in np.arange(min,max+incVal,incVal,dtype='int') }
+
+        def init_slider_dict(data,nTic):
+            if isinstance( data, tuple ):
+                min = data[0]
+                max = data[1]
+            else:
+                min = data.min()
+                max = data.max()
+            step, marks = calc_tics(min,max,nTic)
+            return { 'Min': min, 'Max': max, 'Initial': [ min, max ], 'Marks': marks, 'Step': step }
     
-    # Query to calculate tenure and usage days for each person
-    query = f"""
-    SELECT 
-        PersonId,
-        CAST(MAX(EndDate) AS DATE) - CAST(MIN(StartDate) AS DATE) AS Tenure,
-        SUM(CAST(EndDate AS DATE) - CAST(StartDate AS DATE)) AS UsageDays
-    FROM {tableName}
-    WHERE StartDate IS NOT NULL 
-        AND (EndDate IS NOT NULL OR EndDate IS NULL)
-    GROUP BY PersonId
-    ORDER BY PersonId
-    """
-    
-    df = dBase.execute_query(query)
-    logger.info(f"Successfully created access characteristics table with {len(df)} persons")
-    return df
+        self.peopleResults = {}
+        nPop = len(self.tblPeople)
+
+        winSizeDays = (self.endDate - self.startDate).astype(int)
+#        self.peopleResults['PeopleHeader'] = f'{nPop:,} people in my community experienced homelessness in the last {int(winSizeDays/30)} month(s) and {winSizeDays%30} day(s).'
+        self.peopleResults['PeopleHeader'] = f'{nPop:,} people in my community experienced homelessness in the selected date range.'
+
+        # Initialize slider values with max and min values present in the data.
+        self.peopleResults['PeopleSlider'] = {
+            'Tenure':       init_slider_dict( ( 0, np.ceil(self.tblPeople.Tenure.max()) ), nTic=5),
+            'Utilization':  init_slider_dict( self.tblPeople.UsagePct, nTic=5),
+            'Reentries':    init_slider_dict( self.tblPeople.NReentries, nTic=5),
+            'ConsecutivePrograms': init_slider_dict( self.tblPeople.ConsecPrograms, nTic=5),
+            'ShelterDays':  init_slider_dict( self.tblPeople.NShelterDays, nTic=5),
+            'HousingDays':  init_slider_dict( self.tblPeople.NHousingDays, nTic=5),
+        }
+
+        # Initialize people experience summary using the full cohort.
+        self.calc_people_access_summary(self.dRngCohort)
+        self.calc_people_location_summary(self.dRngCohort)
+
+
+    def get_slider_settings(self,key):
+        settings = [ self.peopleResults['PeopleSlider'][key]['Marks'] ]
+        settings += [ self.peopleResults['PeopleSlider'][key]['Step'] ]
+        settings += [ self.peopleResults['PeopleSlider'][key]['Min'] ]
+        settings += [ self.peopleResults['PeopleSlider'][key]['Max'] ]
+        return settings
+
+
+    def get_init_people_slider_values(self):
+        initVals = []
+        for k in self.peopleResults['PeopleSlider'].keys():
+            initVals += [ self.peopleResults['PeopleSlider'][k]['Initial'] ]
+        return tuple(initVals)
+
+    def get_user_profile_slider_values(self,profile):
+        sliderVals = []
+        for k in self.userProfiles[profile].keys():
+            if self.userProfiles[profile][k] is not None:
+                lowerBound = self.peopleResults['PeopleSlider'][k]['Min']
+                upperBound = self.peopleResults['PeopleSlider'][k]['Max']
+                sliderVal = (
+                    int( self.userProfiles[profile][k]['Min'] * (upperBound-lowerBound)+lowerBound ),
+                    int( self.userProfiles[profile][k]['Max'] * (upperBound-lowerBound)+lowerBound )
+                )
+                sliderVals += [ sliderVal ]
+                
+        return tuple(sliderVals)
+
+    def calc_people_location_summary(self,anlysCohort):
+        """
+        Calculates a summary of where people access the HHSC.  This analysis is meant to update as the sliders are used
+        to select a sub-group of the cohort selected by the date range object.
+        Args:
+          anlysCohort (np.ndarray): Vector of PersonIds for analysis.  This vector will be the full date range cohort 
+            initially but may be reduced depending on the slider settings.
+        """
+
+        # Event analysis index for the events selected by the date range object and the anlysCohort.
+        anlysIdx = self.dRngEvents & np.isin(self.arrEvents[:,0],anlysCohort)
+
+        # The quicker numpy version of groupby functionality.
+        # - np.diff produces a verctor of 1's whenever the PersonId number changes.
+        # - np.flatnonzero returns the indices of the vector where elements are nonzero (ie. the 1 locations).
+        # - Adding 1 and prepending 0 gives a vector of the first rows containing the first record of each PersonId.
+        changeInPersonId = np.diff(self.arrEvents[anlysIdx,0])
+        grpStart = np.r_[0,np.flatnonzero(changeInPersonId)+1]
+        # - The last record for each PersonId is the start of the next PersonId.  
+        grpEnd = np.r_[ grpStart[1:], np.sum(anlysIdx) ]
+
+        nPeople = len( anlysCohort )
+        if nPeople == 0:
+            self.peopleResults['PeopleWhere'] = {}
+            self.peopleResults['PeopleWhere']['Header'] = f'No people selected.'
+            self.peopleResults['PeopleWhere']['FirstEntry'] = ''
+            self.peopleResults['PeopleWhere']['InSystem'] = ''
+            self.peopleResults['PeopleWhere']['NumReentries'] = ''
+            self.peopleResults['PeopleWhere']['ReenterSystem'] = ''
+            self.peopleResults['PeopleWhere']['SystemAbsence'] = ''
+            return 
+
+        sysEntry = np.zeros(nPeople,dtype='int')
+        timeSpent = np.zeros(nPeople,dtype='int')
+        sysExit = np.zeros(nPeople,dtype='int')
+
+        def find_highest_weight(idx,weights):
+            uniqueIdx, inverse = np.unique(idx, return_inverse=True)
+            totals = np.bincount(inverse,weights=weights)
+            maxPos = totals.argmax()
+            return uniqueIdx[maxPos],totals[maxPos]
+
+        # Per person analysis.
+        for iV,iSt,iEd in zip(range(nPeople),grpStart,grpEnd):
+
+            prsnEvents = self.arrEvents[anlysIdx][iSt:iEd]
+
+            sysEntry[iV] = prsnEvents[:,2][0]
+            sysExit[iV] = prsnEvents[:,1][-1]
+            notAbsence = prsnEvents[:,2] != 2
+
+            # Skip people who are absent for the entire date window.
+            if len(prsnEvents[notAbsence]) > 0:
+                timeSpent[iV],_ = find_highest_weight(prsnEvents[notAbsence,2],prsnEvents[notAbsence,3])
+
+        def most_common(x):
+            if len(x) == 0:
+                return 0,0
+            else:
+                vals, cnts = np.unique(x,return_counts=True)
+                biggest = np.argmax(cnts)
+                return vals[biggest],cnts[biggest]
+
+        entryPrg, entryPrgCnt = most_common(sysEntry[sysEntry > 2])
+        mostTime, mostTimeCnt = most_common(timeSpent[ timeSpent != 0])
+
+        # Overall analysis.
+        nAbs = ( self.arrEvents[ anlysIdx, 2 ] == 2 ).sum()
+
+        # Find most common departure point for absences.
+        absExits = self.arrEvents[anlysIdx][ self.arrEvents[anlysIdx][:,2] == 2, 1 ]
+        mostAbsExits, mostAbsExitsCnt = most_common(absExits[ absExits != 0 ])
+
+        # Find most common entry point for absences.
+        absEntries = self.arrEvents[anlysIdx][ self.arrEvents[anlysIdx][:,1] == 2, 2 ]
+        mostAbsEntries, mostAbsEntriesCnt = most_common(absEntries[ absEntries != 0 ])
+
+        def pct_str(x,y):
+            return f'{x:,} / {y:,} ({100*x/y:.1f}%)'
+
+        self.peopleResults['PeopleWhere'] = {}
+
+        if nPeople == 0:
+            self.peopleResults['PeopleWhere']['Header'] = f'No people selected.'
+            self.peopleResults['PeopleWhere']['FirstEntry'] = ''
+            self.peopleResults['PeopleWhere']['InSystem'] = ''
+            self.peopleResults['PeopleWhere']['NumReentries'] = ''
+            self.peopleResults['PeopleWhere']['ReenterSystem'] = ''
+            self.peopleResults['PeopleWhere']['SystemAbsence'] = ''
+            return
+
+
+        self.peopleResults['PeopleWhere']['Header'] = f'Where are the most likely places to find these {nPeople:,} people:'
+        self.peopleResults['PeopleWhere']['FirstEntry'] = f'{self.providerId2Name[entryPrg]} was the first system contact point for {pct_str(entryPrgCnt,nPeople)} people.'
+        self.peopleResults['PeopleWhere']['InSystem'] = f'{self.providerId2Name[mostTime]} is where {pct_str(mostTimeCnt,nPeople)} people spend most of their time.'
+
+        if nAbs > 0:
+            self.peopleResults['PeopleWhere']['NumReentries'] = f'The {nPeople:,} people temporarily exit and then re-enter homelessness {nAbs:,} times:'
+            self.peopleResults['PeopleWhere']['ReenterSystem'] = f'{self.providerId2Name[mostAbsEntries]} is where {pct_str(mostAbsEntriesCnt,nAbs)} re-entries occur.'
+            self.peopleResults['PeopleWhere']['SystemAbsence'] = f'{self.providerId2Name[mostAbsExits]} is where {pct_str(mostAbsExitsCnt,nAbs)} temporary exits occur.'
+        else:
+            self.peopleResults['PeopleWhere']['NumReentries'] = f'None of the selected people have temporarily exited and re-entered homelessness.'
+            self.peopleResults['PeopleWhere']['ReenterSystem'] = ''
+            self.peopleResults['PeopleWhere']['SystemAbsence'] = ''
+
+
+
+    def calc_people_access_summary(self,anlysCohort):
+        """
+        Calculates a summary of how people access the HHSC.  This analysis is meant to update as the sliders are used
+        to select a sub-group of the cohort selected by the date range object.
+        Args:
+          anlysCohort (np.ndarray): Vector of PersonIds for analysis.  This vector will be the full date range cohort 
+            initially but may be reduced depending on the slider settings.
+        """
+
+
+        nPeople = len( anlysCohort )
+        nPop = len( self.tblPeople )
+
+        self.peopleResults['PeopleWho'] = { 'Header': f'You have selected {nPeople:,} / {nPop:,} people with your sliders.  Here is their experience:' }
+
+        def populate_stats(col,fmt,nPeople):
+            if nPeople == 0:
+                return 'N/A (avg), N/A (top 10%)'
+            else:
+                outStr = f'{fmt.format(x=col.mean())} (avg), '
+                outStr += f'{fmt.format(x=col.quantile(0.9))} (top 10%)'
+                return outStr
+
+        self.peopleResults['PeopleWho']['Tenure'] = 'Days between first system entry and final system exit: '
+        self.peopleResults['PeopleWho']['Tenure'] += populate_stats(self.tblPeople.loc[anlysCohort,'Tenure'],'{x:,.0f}',nPeople)
+
+        self.peopleResults['PeopleWho']['Utilization'] = 'Percentage of time they used the system: '
+        self.peopleResults['PeopleWho']['Utilization'] += populate_stats(self.tblPeople.loc[anlysCohort,'UsagePct'],'{x:.1f}%',nPeople)
+
+        self.peopleResults['PeopleWho']['Reentries'] = 'Number of times they re-entered homelessness: '
+        self.peopleResults['PeopleWho']['Reentries'] += populate_stats(self.tblPeople.loc[anlysCohort,'NReentries'],'{x:,.0f}',nPeople)
+
+        self.peopleResults['PeopleWho']['ConsecutivePrograms'] = 'Number of transitions between agencies/programs: '
+        self.peopleResults['PeopleWho']['ConsecutivePrograms'] += populate_stats(self.tblPeople.loc[anlysCohort,'ConsecPrograms'],'{x:,.0f}',nPeople)
+
+        self.peopleResults['PeopleWho']['ShelterDays'] = 'Total number of days spent in shelter: '
+        self.peopleResults['PeopleWho']['ShelterDays'] += populate_stats(self.tblPeople.loc[anlysCohort,'NShelterDays'],'{x:,.0f}',nPeople)
+
+        self.peopleResults['PeopleWho']['HousingDays'] = 'Total number of days spent in housing: '
+        self.peopleResults['PeopleWho']['HousingDays'] += populate_stats(self.tblPeople.loc[anlysCohort,'NHousingDays'],'{x:,.0f}',nPeople)
+
+
+    def gen_people_table_full_record(self):
+        """
+        Creates a per-person table of system access metrics for the people selected by the date range sliders
+        but using their entire system record.
+        """
+
+        shelterIds = self.tblProvider.loc[self.tblProvider.ServiceType == 'Shelter']['ProviderId'].to_numpy()
+        housingIds = self.tblProvider.loc[self.tblProvider.ServiceType == 'Housing']['ProviderId'].to_numpy()
+
+        eventIdx = ( self.eventDates <= self.today ) & np.isin( self.arrEvents[:,0], self.dRngCohort )
+
+        changeInPersonId = np.diff(self.arrEvents[eventIdx,0])
+        grpStart = np.r_[0,np.flatnonzero(changeInPersonId)+1]
+        grpEnd = np.r_[ grpStart[1:], eventIdx.sum() ]
+        nPeople = len(grpStart)
+
+        tenure = np.zeros(nPeople,dtype='int')
+        nReentry = np.zeros(nPeople,dtype='int')
+        nPrg = np.zeros(nPeople,dtype='int')
+        nShelterDays = np.zeros(nPeople,dtype='int')
+        nHousingDays = np.zeros(nPeople,dtype='int')
+
+        for iV,iSt,iEd in zip(range(nPeople),grpStart,grpEnd):
+            
+            prsnEvents = self.arrEvents[eventIdx][iSt:iEd]
+
+            # Truncate any events that go past present day.
+            prsnStartDate = min( self.eventDates[eventIdx][iSt:iEd] )
+            prsnEndDate = max( self.eventDates[eventIdx][iSt:iEd] ) + prsnEvents[-1,3].astype('timedelta64[D]') 
+
+            if prsnEndDate > self.today:
+                tenure[iV] = (self.today - prsnStartDate).astype(int) + 1
+                prsnEvents[-1,3] -= (prsnEndDate-self.today).astype(int)
+            else:
+                tenure[iV] = (prsnEndDate - prsnStartDate).astype(int) + 1
+
+            # System re-entries follow absences with destination ID number 2.
+            nReentry[iV] = ( prsnEvents[:,2] == 2 ).sum()
+
+            # Ignore absences and count program use events with nonzero duration.
+            nPrg[iV] = ( (prsnEvents[:,3] != 0) & (prsnEvents[:,2] != 2) ).sum()
+
+            # Filter for shelters and sum program use duration.
+            nShelterDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],shelterIds), 3].sum()
+
+            # Filter for housing and sum program use duration.
+            nHousingDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],housingIds), 3].sum()
+
+        # Index by PersonId
+        self.tblPeople = pd.DataFrame(index=self.arrEvents[eventIdx][grpStart,0])
+        self.tblPeople['Tenure'] = tenure
+        self.tblPeople['UsagePct'] = 100*(nShelterDays+nHousingDays)/tenure
+        self.tblPeople['NReentries'] = nReentry
+        self.tblPeople['ConsecPrograms'] = nPrg
+        self.tblPeople['NShelterDays'] = nShelterDays
+        self.tblPeople['NHousingDays'] = nHousingDays
+
+
+
+
+
+
+
+
+    def gen_people_table_date_range_window(self):
+        """
+        Creates a per-person table of system access metrics using the events selected by the date sliders.
+        """
+
+        shelterIds = self.tblProvider.loc[self.tblProvider.ServiceType == 'Shelter']['ProviderId'].to_numpy()
+        housingIds = self.tblProvider.loc[self.tblProvider.ServiceType == 'Housing']['ProviderId'].to_numpy()
+
+        changeInPersonId = np.diff(self.arrEvents[self.dRngEvents,0])
+        grpStart = np.r_[0,np.flatnonzero(changeInPersonId)+1]
+        grpEnd = np.r_[ grpStart[1:], self.dRngEvents.sum() ]
+        nPeople = len(grpStart)
+
+        tenure = np.zeros(nPeople,dtype='int')
+        nReentry = np.zeros(nPeople,dtype='int')
+        nPrg = np.zeros(nPeople,dtype='int')
+        nShelterDays = np.zeros(nPeople,dtype='int')
+        nHousingDays = np.zeros(nPeople,dtype='int')
+
+        for iV,iSt,iEd in zip(range(nPeople),grpStart,grpEnd):
+            prsnEvents = self.arrEvents[self.dRngEvents][iSt:iEd]
+
+
+            # The event date range filter will only accept events that start within the
+            # date range.  Not ideal, probably should include all activity within the date
+            # range, even if it starts outside of that range.
+
+            # For now, just be sure to truncate events that go outside of the date range.
+            prsnStartDate = min( self.eventDates[self.dRngEvents][iSt:iEd] )
+            prsnEndDate = max( self.eventDates[self.dRngEvents][iSt:iEd] ) + prsnEvents[-1,3].astype('timedelta64[D]') 
+
+            if prsnEndDate > self.endDate:
+                tenure[iV] = (self.endDate - prsnStartDate).astype(int) + 1
+                prsnEvents[-1,3] -= (prsnEndDate-self.endDate).astype(int)
+            else:
+                tenure[iV] = (prsnEndDate - prsnStartDate).astype(int) + 1
+
+            # System re-entries follow absences with destination ID number 2.
+            nReentry[iV] = ( prsnEvents[:,2] == 2 ).sum()
+
+            # Ignore absences and count program use events with nonzero duration.
+            nPrg[iV] = ( (prsnEvents[:,3] != 0) & (prsnEvents[:,2] != 2) ).sum()
+
+            # Filter for shelters and sum program use duration.
+            nShelterDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],shelterIds), 3].sum()
+
+            # Filter for housing and sum program use duration.
+            nHousingDays[iV] = prsnEvents[ np.isin(prsnEvents[:,2],housingIds), 3].sum()
+
+        # Index by PersonId
+        self.tblPeople = pd.DataFrame(index=self.arrEvents[self.dRngEvents][grpStart,0])
+        self.tblPeople['Tenure'] = tenure
+        self.tblPeople['UsagePct'] = 100*(nShelterDays+nHousingDays)/tenure
+        self.tblPeople['NReentries'] = nReentry
+        self.tblPeople['ConsecPrograms'] = nPrg
+        self.tblPeople['NShelterDays'] = nShelterDays
+        self.tblPeople['NHousingDays'] = nHousingDays
+
+
+
+
+
+

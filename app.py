@@ -26,40 +26,49 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objs as go
 import pandas as pd
 import numpy as np
-from src.layout import generate_sequence_fig, generate_people_tab, colors, integrate_tabs
+from src.layout import generate_sequence_fig, generate_people_tab, colors, integrate_tabs, generate_program_tab
 from src.callbacks import register_slider_callback
 
 from src.database import ParquetDataManager
-from src.analysis import init_layout_data, get_provider_table, get_system_access_metrics, get_event_sequences
-from src.analysis import update_system_access_metrics_from_events, calc_people_access_summary, calc_people_location_summary
+from src.analysis import DataAnalysisClass 
 
 
 #%%
-dBase = ParquetDataManager()
-dBase.load_table(parquetFile='data/SHHAd-System-Level-2026_11_03.parquet',tableName='SystemData')
 
-tblProvider = get_provider_table(dBase,'SystemData')
-tblAccess = get_system_access_metrics(dBase,'SystemData')
-tblAccess['UsagePct'] = 100 * tblAccess['UsageDays'] / tblAccess['Tenure']
+# Initialize the analysis dates.
+today = np.datetime64('2025-01-01','D')
+initAnalysisWin = np.timedelta64(3*30,'D')
 
-events,eventDates = get_event_sequences(dBase,'SystemData',absenceThreshold = 180)
+# System user profiles.
+userProfiles = {
+    'UserProfileHeavy' : {
+        'Tenure': { 'Min': 0.25, 'Max': 1.0 },
+        'Utilization': { 'Min': 0.5, 'Max': 1.0 },
+        'Reentries': None,
+        'ConsecutivePrograms': None,
+        'ShelterDays': { 'Min': 0.5, 'Max': 1.0 },
+        'HousingDays': { 'Min': 0.0, 'Max': 0.5 }
+    },
+    'UserProfileEpisodic' : {
+        'Tenure': { 'Min': 0.75, 'Max': 1.0 },
+        'Utilization': { 'Min': 0.0, 'Max': 0.25 },
+        'Reentries': None,
+        'ConsecutivePrograms': None,
+        'ShelterDays': None,
+        'HousingDays': None
+    }
+}
 
-# Make sure no future records are included in the analysis.
-today = np.datetime64('2030-01-01','D')
-pastRecords = eventDates <= today
-events = events[pastRecords]
-eventDates = eventDates[pastRecords]
 
-cohort = np.unique(events[:,0])
-tblAccess = tblAccess.loc[ tblAccess.PersonId.isin(cohort) ]
 
-update_system_access_metrics_from_events(tblAccess,tblProvider,events)
-
-peopleTimeWin = np.timedelta64(3*30,'D')
-
-providerId2Name = dict( tblProvider[['ProviderId','ProviderName']].values )
-analysisResults = init_layout_data(peopleTimeWin,tblAccess,events,eventDates,providerId2Name)
-
+analysisObject = DataAnalysisClass(
+    parquetFilePath = 'data/SHHAd-System-Level-2026_11_03.parquet',
+    today = today,
+    startDate = today - initAnalysisWin,
+    endDate = today,
+    absenceThresholdDays = 180,
+    userProfiles = userProfiles
+)
 
 #%%
 # Initialize the app with a Bootstrap theme
@@ -69,12 +78,13 @@ server = app.server
 
 # Create dashboard layout.
 #seqFig = generate_sequence_fig(analysisResults['Sequence'])
-peopleTab = generate_people_tab(analysisResults)
-integrate_tabs(app,peopleTab)
+peopleTab = generate_people_tab(analysisObject.peopleResults)
+programTab = generate_program_tab(analysisObject.programResults)
+integrate_tabs(app,peopleTab,programTab,analysisObject,today)
 
 
 # Register callbacks.
-register_slider_callback(app,peopleTimeWin,analysisResults,tblAccess,events,eventDates,providerId2Name)
+register_slider_callback(app,analysisObject)
 
 
 
